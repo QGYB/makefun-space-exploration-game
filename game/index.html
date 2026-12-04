@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Starlight Cartographer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./cockpit.css">
+</head>
+<body>
+  <main id="cockpit" data-screen="title">
+    <header>
+      <div class="identity">
+        <span class="insignia" aria-hidden="true">✦</span>
+        <div><small>KESTREL / DEEP FIELD SURVEY</small><strong>Starlight Cartographer</strong></div>
+      </div>
+      <div class="readouts" aria-label="Ship telemetry">
+        <div><small>FUEL</small><output id="fuel">100</output><i>%</i><b class="fuel-track"><b id="fuel-bar"></b></b></div>
+        <div><small>ORE</small><output id="ore">00</output><i>t</i></div>
+        <div><small>DATA</small><output id="data">00</output><i>TB</i></div>
+        <div><small>CREDITS</small><output id="credits">000</output><i>cr</i></div>
+        <div><small>MISSION CLOCK</small><output id="clock">04:00</output></div>
+      </div>
+      <button id="pause" aria-label="Pause expedition">Ⅱ</button>
+    </header>
+
+    <div class="body">
+      <section class="chart" aria-label="Sector chart">
+        <canvas id="map" width="920" height="640" aria-label="Navigable chart with ship and survey sites"></canvas>
+        <div id="banner" role="status" hidden><small id="banner-label"></small><strong id="banner-title"></strong><span id="banner-detail"></span></div>
+        <section id="overlay">
+          <small class="eyebrow" id="screen-kicker">FIELD ATLAS / OUTER INDIGO</small>
+          <h1 id="screen-title">Starlight<br><em>Cartographer</em></h1>
+          <p id="screen-text">Pilot the Kestrel into Outer Indigo. Chart nine sites or fulfill the charter before fuel or time runs out.</p>
+          <button id="confirm">Begin expedition <span>↗</span></button>
+        </section>
+      </section>
+
+      <aside aria-label="Survey instruments">
+        <section class="manifest">
+          <div class="section-label"><span>✦</span> SURVEY CHARTER</div>
+          <div class="atlas"><strong id="charted">00</strong><span> / 09</span><small>SITES CHARTED</small></div>
+          <div id="progress" class="progress" aria-hidden="true"></div>
+          <p>Chart all sites <span>or</span> earn 950 cr + 105 TB</p>
+        </section>
+        <section class="navigation">
+          <div class="section-label"><span>⌖</span> NAVIGATION</div>
+          <strong id="nav-title">No course plotted</strong>
+          <p id="nav-detail">Select a site on the chart.</p>
+          <button id="scan">Pulse scan <kbd>E</kbd></button>
+        </section>
+        <section class="journal">
+          <div class="section-label"><span>≡</span> DISCOVERY LOG <output id="log-count">01</output></div>
+          <ol id="log" aria-label="Recorded discoveries" tabindex="0"></ol>
+        </section>
+      </aside>
+    </div>
+    <footer>
+      <div><small>FLIGHT CONTROLS</small><kbd>WASD</kbd> / <kbd>↑↓←→</kbd> Thrust <kbd>SPACE</kbd> Brake <kbd>E</kbd> Scan <kbd>CLICK</kbd> Plot course</div>
+      <div id="flight-status">STANDBY</div>
+    </footer>
+  </main>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
