@@ -1,25 +1,25 @@
+const held = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const actions = new Set(['Enter', 'KeyP', 'KeyE', 'KeyC', 'KeyR', 'KeyM', 'BracketLeft', 'BracketRight']);
 
-const axes = [
-  ['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight'],
-  ['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown'],
-];
-
-export function bindPilot(canvas, onKey, onMap) {
-  const held = new Set();
-  const controls = new Set([...axes.flat(), 'Space', 'Enter', 'KeyP', 'Escape', 'KeyE', 'KeyB', 'KeyV', 'KeyR',
-    'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5']);
-  addEventListener('keydown', event => {
-    if (!controls.has(event.code) || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.target instanceof HTMLButtonElement && (event.code === 'Enter' || event.code === 'Space')) return;
+export function bindFlightInput(canvas, act, point, scroll) {
+  const keys = new Set();
+  window.addEventListener('keydown', event => {
+    if (!held.has(event.code) && !actions.has(event.code)) return;
     event.preventDefault();
-    held.add(event.code);
-    if (!event.repeat) onKey(event.code, event.shiftKey);
+    if (held.has(event.code)) keys.add(event.code);
+    if (!event.repeat && actions.has(event.code)) act(event.code);
   });
-  addEventListener('keyup', event => held.delete(event.code));
-  addEventListener('blur', () => held.clear());
-  canvas.addEventListener('pointerdown', event => onMap(event.clientX, event.clientY));
-  return () => {
-    const [left, right, up, down] = axes.map(keys => Number(keys.some(key => held.has(key))));
-    return { x: right - left, y: down - up, brake: held.has('Space') };
-  };
+  window.addEventListener('keyup', event => keys.delete(event.code));
+  window.addEventListener('blur', () => keys.clear());
+  canvas.addEventListener('pointerdown', event => {
+    const box = canvas.getBoundingClientRect();
+    point((event.clientX - box.left) * canvas.width / box.width, (event.clientY - box.top) * canvas.height / box.height);
+  });
+  canvas.addEventListener('wheel', event => {
+    const box = canvas.getBoundingClientRect();
+    if ((event.clientX - box.left) * canvas.width / box.width < 940) return;
+    event.preventDefault();
+    scroll(Math.sign(event.deltaY));
+  }, { passive: false });
+  return keys;
 }

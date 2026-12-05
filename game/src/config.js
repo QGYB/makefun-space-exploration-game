@@ -1,32 +1,25 @@
+export const WIDTH = 1280;
+export const HEIGHT = 800;
+export const MAP = { x: 28, y: 139, w: 892, h: 566 };
+export const REQUIRED = 6;
+export const LIMIT = 180;
+export const HOME = { x: 113, y: 624 };
+export const ANOMALY = { x: 485, y: 420, name: 'The Listening Fold' };
 
-export const MAP = { width: 900, height: 540 };
-export const CHARTER = { seconds: 300, credits: 1500, target: 2800, cargo: 24, fuel: 100 };
-export const FLIGHT = { acceleration: 49, speed: 64, drag: .12, brake: 3.6, burn: 2.4, berth: 22, scanRange: 48, scanTime: 2.2 };
-export const STEP = 1 / 60;
-
-export const GOODS = [
-  { name: 'Ore', color: '#e6a377', base: 37, symbol: '◆' },
-  { name: 'Water-ice', color: '#91dcff', base: 58, symbol: '✦' },
-  { name: 'Gene-seed', color: '#bde387', base: 91, symbol: '●' },
-  { name: 'Relics', color: '#ddb5fb', base: 126, symbol: '◈' },
-  { name: 'Fuel', color: '#ffc565', base: 12, symbol: '▲' },
+export const SITES = [
+  { name: 'Lamplock', x: 145, y: 525, kind: 'relay', label: 'SERVICE RELAY', color: '#73f5cc', fuel: 42, safe: true, clue: 1, text: 'The beacon repeats a docking clearance for a ship that never existed.' },
+  { name: 'Silt Crown', x: 188, y: 341, kind: 'rings', label: 'RINGED WORLD', color: '#f6af83', fuel: 10, clue: 2, text: 'Its rings hold the missing ship’s silhouette, one particle at a time.' },
+  { name: 'Morrow Glass', x: 331, y: 234, kind: 'comet', label: 'ICE COMET', color: '#93dcff', fuel: 20, clue: 3, text: 'A cylinder in the ice calls the silhouette a memory that can be flown.' },
+  { name: 'Kite Ossuary', x: 553, y: 237, kind: 'tomb', label: 'ASTEROID TOMB', color: '#d2aafa', fuel: 12, clue: 4, text: 'Nine empty graves. Each is wired to send its silence to the same address.' },
+  { name: 'Bell Foundry', x: 771, y: 282, kind: 'factory', label: 'SERVICE FOUNDRY', color: '#73f5cc', fuel: 49, safe: true, clue: 5, text: 'They built a receiver at the center, large enough to hear the dead.' },
+  { name: 'Pale Orchard', x: 805, y: 449, kind: 'moon', label: 'HOLLOW MOON', color: '#cbd5a9', fuel: 13, clue: 6, text: 'The receiver answered with weather, birthdays, and the sound of kitchen doors.' },
+  { name: 'Ragged Choir', x: 724, y: 596, kind: 'wrecks', label: 'WRECK FIELD', color: '#f78591', fuel: 18, clue: 7, text: 'When the crews heard themselves answer, they cut the receiver’s power.' },
+  { name: 'Tern Vault', x: 521, y: 611, kind: 'vault', label: 'SEALED ARCHIVE', color: '#8fb6ff', fuel: 22, clue: 8, text: 'One keeper left a key. Six voices can retune the Fold to receive only.' },
+  { name: 'Ember Shoal', x: 313, y: 566, kind: 'shoal', label: 'VOLCANIC SHOAL', color: '#ff9a63', fuel: 14, clue: -1, text: 'The keeper’s last instruction: let their voices through. Leave the door shut.' },
 ];
 
-// Relative prices and atlas positions. The seed moves both within local bounds.
-export const ATLAS = [
-  ['Veyra Prime', 'Station', 240, 266, '#68ede0', [1.20, .94, 1.12, 1.01, .78]],
-  ['Kestrel Yards', 'Station', 478, 155, '#76e4e2', [.72, 1.21, 1.09, 1.12, .92]],
-  ['Hollow Reach', 'Derelict', 695, 335, '#eaaa78', [1.20, 1.18, .81, .89, 1.19]],
-  ['Tarn’s Rest', 'Colony', 160, 145, '#e7bd86', [1.29, .72, 1.32, 1.04, 1.08]],
-  ['Ember Drift', 'Colony', 753, 451, '#e6a28a', [.84, 1.41, .95, 1.09, .74]],
-  ['Coldwater', 'Station', 429, 456, '#7ebbe9', [1.13, .64, 1.05, 1.00, .97]],
-  ['Gilded Maw', 'Station', 753, 148, '#edc382', [1.37, 1.05, 1.18, .95, 1.23]],
-  ['Farlight', 'Colony', 122, 420, '#b2dba5', [.90, 1.08, .70, 1.14, .88]],
-  ['Hollow Exchange', 'Black market', 604, 82, '#d9a7fc', [1.25, 1.22, .94, .76, 1.28]],
-];
-
-export const SURVEYS = [
-  { name: 'Kessil Ruins', x: 370, y: 347, report: 'Crop blight', market: 3, good: 2, factor: 1.58 },
-  { name: 'Albatross Wreck', x: 334, y: 92, report: 'Salvage oversupply', market: 1, good: 0, factor: .66 },
-  { name: 'Veil Anomaly', x: 564, y: 408, report: 'Coolant shortage', market: 4, good: 1, factor: 1.46 },
+export const HAZARDS = [
+  { x: 304, y: 413, r: 57, type: 'RADIATION', color: '#ff9272', drain: 3.4, damage: 3.1 },
+  { x: 655, y: 395, r: 53, type: 'GRAVITY', color: '#c292ff', drain: 2.1, damage: 2.2 },
+  { x: 617, y: 533, r: 40, type: 'DEBRIS', color: '#f4c989', drain: 1, damage: 5 },
 ];

@@ -1,229 +1,187 @@
+import { ANOMALY, HAZARDS, HOME, LIMIT, MAP, REQUIRED, SITES } from './config.js';
 
-import { ATLAS, CHARTER, FLIGHT, GOODS, MAP, SURVEYS } from './config.js';
-import { seededRandom } from './random.js';
-
-const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-export function clock(seconds) {
-  const whole = Math.max(0, Math.ceil(seconds - 1e-8));
-  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
-}
+export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+export const clock = seconds => {
+  const ticks = Math.floor(seconds * 100 + 0.000001);
+  return [Math.floor(ticks / 6000), Math.floor(ticks / 100) % 60]
+    .map(n => String(n).padStart(2, '0')).join(':') + '.' + String(ticks % 100).padStart(2, '0');
+};
 
-export function createWorld(seed) {
-  const random = seededRandom(seed);
-  const markets = ATLAS.map(([name, kind, x, y, color, lean], id) => ({
-    id, name, kind, color, x: x + (random() - .5) * 18, y: y + (random() - .5) * 16,
-    hidden: id === 8, quotes: lean.map(rate => rate * (.97 + random() * .06)),
-    pressure: GOODS.map(() => 0), shocks: GOODS.map(() => 1), moves: GOODS.map(() => 0),
-  }));
-  const state = {
-    seed, markets, sites: SURVEYS.map(site => ({ ...site, found: false })),
-    ship: { x: markets[0].x - 25, y: markets[0].y + 19, vx: 0, vy: 0, angle: -.65, thrust: 0 },
-    selected: 0, docked: 0, course: null, elapsed: 0, credits: CHARTER.credits, profit: 0,
-    fuel: 84, hold: [0, 0, 0, 0, 0], basis: [0, 0, 0, 0, 0],
-    log: [], banner: null, scan: null, lastScan: null, outcome: null, trades: 0, discoveries: 0,
-    tick: 0, particles: [], exhaust: 0,
-  };
-  const effects = seededRandom(seed ^ 0x71ba8c);
-  const used = () => state.hold.reduce((total, units) => total + units, 0);
-  const note = (type, text) => state.log.push({ time: clock(Math.floor(state.elapsed)), type, text });
-  const announce = (type, title, text, seconds = 5) => {
-    state.banner = { type, title, text, start: state.elapsed, until: state.elapsed + seconds };
-  };
-  note('charter', 'Charter signed at Veyra Prime');
-  note('signal', 'Kessil Ruins broadcasting emergency telemetry');
+export class Survey {
+  phase = 'start';
+  ship = { ...HOME, vx: 0, vy: 0, angle: -1, firing: false };
+  course = null;
+  cruise = false;
+  time = 0;
+  fuel = 76;
+  hull = 100;
+  credits = 0;
+  charted = new Set();
+  log = [];
+  events = [];
+  resolved = false;
+  scan = null;
+  pulse = null;
+  hazard = null;
+  notice = 'Flight clearance granted.';
+  focus = 0;
+  trail = [];
+  trailTime = 0;
 
-  function quote(market, index) {
-    const drift = Math.sin(state.tick * .23 + market.id * 2.1 + index * 1.4) * .043;
-    const mid = GOODS[index].base * (market.quotes[index] + drift + market.pressure[index]) * market.shocks[index];
-    return { buy: Math.ceil(mid * 1.035), sell: Math.max(1, Math.floor(mid * .965)) };
+  launch() { this.phase = 'flight'; this.notice = 'Plot a course to Lamplock for fuel and the first signal.'; }
+
+  plot(x, y) {
+    if (this.phase !== 'flight' || this.scan) return;
+    this.course = { x: clamp(x, MAP.x + 14, MAP.x + MAP.w - 14), y: clamp(y, MAP.y + 58, MAP.y + MAP.h - 15) };
+    const index = SITES.findIndex(site => distance(site, this.course) < 35);
+    if (index >= 0) {
+      this.focus = index;
+      this.course = { x: SITES[index].x, y: SITES[index].y };
+    } else if (distance(ANOMALY, this.course) < 44) {
+      this.course = { x: ANOMALY.x, y: ANOMALY.y };
+    }
+    this.cruise = true;
   }
 
-  function settle(outcome) {
-    state.outcome = outcome;
-    state.course = null;
-    note(outcome === 'won' ? 'sell' : 'charter', outcome === 'won' ? 'Charter settled · profit target cleared' : outcome === 'adrift' ? 'Marrow adrift · propellant exhausted' : 'Charter expired · profit target missed');
-    return outcome === 'won' ? 'win' : 'loss';
+  nearby() {
+    const targets = [...SITES, ANOMALY];
+    return targets.reduce((nearest, site) => distance(this.ship, site) < (nearest ? distance(this.ship, nearest) : 42) ? site : nearest, null);
   }
 
-  function trade(side, index, amount = 1) {
-    const market = markets[state.docked];
-    if (!market || !GOODS[index] || state.outcome || !Number.isSafeInteger(amount) || amount < 1) return;
-    const { buy, sell } = quote(market, index);
-    const fuel = index === 4;
-    const name = GOODS[index].name;
-    if (side === 'buy') {
-      const count = Math.min(amount, fuel ? Math.ceil((CHARTER.fuel - state.fuel) / 3) : CHARTER.cargo - used(), Math.floor(state.credits / buy));
-      if (!count) return;
-      state.credits -= count * buy;
-      if (fuel) {
-        state.fuel = Math.min(CHARTER.fuel, state.fuel + count * 3);
-        state.profit -= count * buy;
+  interact() {
+    if (this.phase !== 'flight' || this.scan) return;
+    const site = this.nearby();
+    if (!site) { this.notice = 'Approach a site within docking range.'; return; }
+    if (Math.hypot(this.ship.vx, this.ship.vy) > 32) {
+      this.notice = 'Brake before engaging the docking collar.';
+      return;
+    }
+    if (site === ANOMALY && (this.log.length < REQUIRED || this.resolved)) {
+      this.notice = this.resolved ? 'The Fold is stable. Complete the sector chart.' : `The Fold needs ${REQUIRED - this.log.length} more fragments to tune.`;
+      return;
+    }
+    const index = SITES.indexOf(site);
+    if (this.charted.has(index) && !site.safe) {
+      this.focus = index;
+      this.notice = 'Cache recovered. Fragment available in the archive.';
+      return;
+    }
+    this.course = null;
+    this.cruise = false;
+    this.ship.vx = this.ship.vy = 0;
+    this.scan = { site, index, elapsed: 0, duration: site === ANOMALY ? 2.5 : 1.35 };
+    this.notice = site === ANOMALY ? 'Tuning the Fold to receive only…' : `Reading ${site.name}…`;
+    this.events.push('scan');
+  }
+
+  finishScan() {
+    const { site, index } = this.scan;
+    this.scan = null;
+    this.pulse = { site, age: 0 };
+    if (site === ANOMALY) {
+      this.resolved = true;
+      this.notice = 'The Fold is receiving. Nine voices return to the sector.';
+    } else if (!this.charted.has(index)) {
+      this.charted.add(index);
+      this.log.push(index);
+      this.credits += 30 + 5 * index;
+      this.fuel = Math.min(100, this.fuel + site.fuel);
+      this.focus = index;
+      this.notice = `Fragment recovered  ·  +${site.fuel} fuel`;
+    } else {
+      const transfer = Math.min(32, 100 - this.fuel, this.credits);
+      this.fuel += transfer;
+      this.credits -= Math.ceil(transfer);
+      this.hull = Math.min(100, this.hull + 22);
+      this.notice = `Service complete  ·  +${Math.round(transfer)} fuel  ·  hull patched`;
+    }
+    if (this.charted.size === SITES.length && this.resolved) {
+      this.phase = 'won';
+      this.events.push('win');
+    } else this.events.push('find');
+  }
+
+  step(dt, keys = new Set()) {
+    if (this.phase !== 'flight') return;
+    this.time += dt;
+    if (this.pulse) this.pulse.age += dt;
+    if (this.time >= LIMIT) { this.fail('The survey window closed.'); return; }
+    if (this.scan) {
+      this.scan.elapsed += dt;
+      if (this.scan.elapsed >= this.scan.duration) this.finishScan();
+      return;
+    }
+    this.fly(dt, keys);
+    this.applyHazards(dt);
+    if (this.hull <= 0) this.fail('The hull lost pressure.');
+    if (this.fuel <= 0 && Math.hypot(this.ship.vx, this.ship.vy) < 2 && !this.nearby()) this.fail('The ship ran dry beyond docking range.');
+  }
+
+  fly(dt, keys) {
+    const ship = this.ship;
+    const brake = keys.has('Space') || keys.has('KeyS') || keys.has('ArrowDown');
+    const thrust = keys.has('KeyW') || keys.has('ArrowUp');
+    const turn = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+    if (brake) this.cruise = false;
+    ship.firing = false;
+    if (this.cruise && this.course && !thrust && !turn && this.fuel > 0) {
+      const dx = this.course.x - ship.x;
+      const dy = this.course.y - ship.y;
+      const range = Math.hypot(dx, dy);
+      if (range > 4) {
+        const speed = Math.min(104, range * 2.8);
+        const correction = Math.min(1, dt * 6);
+        ship.vx += (dx / range * speed - ship.vx) * correction;
+        ship.vy += (dy / range * speed - ship.vy) * correction;
+        ship.angle = Math.atan2(dy, dx);
+        ship.firing = true;
+        this.fuel -= 8.4 * dt;
       } else {
-        state.hold[index] += count;
-        state.basis[index] += count * buy;
-      }
-      note('buy', 'Bought ' + count + ' ' + name + ' @ ' + buy + ' · ' + market.name);
-    } else if (side === 'sell' && !fuel) {
-      const count = Math.min(amount, state.hold[index]);
-      if (!count) return;
-      const cost = state.basis[index] * count / state.hold[index];
-      const margin = count * sell - cost;
-      state.credits += count * sell;
-      state.profit += margin;
-      state.basis[index] -= cost;
-      state.hold[index] -= count;
-      note('sell', 'Sold ' + count + ' ' + name + ' @ ' + sell + ' · ' + market.name);
-      announce('sell', 'Deal closed', name + ' settlement · ' + Math.round(margin) + ' cr net');
-      if (state.profit + 1e-8 >= CHARTER.target) {
-        state.trades++;
-        return settle('won');
-      }
-    } else return;
-    // Trades shift the next quote. The full lot pays the quote seen on the board.
-    market.pressure[index] = clamp(market.pressure[index] + Math.min(amount, 8) * (side === 'buy' ? .009 : -.009), -.17, .17);
-    state.trades++;
-    return side;
-  }
-
-  function select(target) {
-    if (!target || target.hidden || state.outcome) return;
-    state.selected = target.id;
-  }
-
-  function navigate(target) {
-    if (!target || target.hidden || state.outcome || state.scan || target.id === state.docked) return;
-    if (Number.isInteger(target.id)) select(target);
-    state.course = target;
-  }
-
-  function berth(market) {
-    state.docked = market.id;
-    state.selected = market.id;
-    state.course = null;
-    Object.assign(state.ship, { x: market.x - 24, y: market.y + 17, vx: 0, vy: 0, thrust: 0 });
-    note('charter', 'Moored at ' + market.name);
-    return 'dock';
-  }
-
-  function interact() {
-    if (state.outcome || state.scan) return;
-    const ship = state.ship;
-    const site = state.sites.find(entry => !entry.found && distance(ship, entry) <= FLIGHT.scanRange);
-    if (site && state.docked === null) {
-      if (Math.hypot(ship.vx, ship.vy) > 26) {
-        announce('signal', 'Brake to scan', 'Slow below 26 to lock the survey beam', 3);
-        return;
-      }
-      state.course = null;
-      state.scan = { site, progress: 0 };
-      return 'scan';
-    }
-    if (state.docked !== null) return;
-    const port = markets.find(market => !market.hidden && distance(ship, market) <= FLIGHT.berth + 9);
-    if (port && Math.hypot(ship.vx, ship.vy) <= 26) return berth(port);
-    announce('signal', 'No lock', 'Brake beside a survey signal or fly closer to a berth', 3);
-  }
-
-  function finishSurvey() {
-    const { site } = state.scan;
-    const market = markets[site.market];
-    const previous = quote(market, site.good).sell;
-    market.shocks[site.good] = site.factor;
-    const current = quote(market, site.good).sell;
-    const message = market.name + ' · ' + GOODS[site.good].name + ' bid ' + previous + ' → ' + current + ' cr';
-    site.found = true;
-    state.discoveries++;
-    state.scan = null;
-    state.lastScan = { site, time: state.elapsed };
-    state.selected = market.id;
-    note('signal', site.name + ' · ' + site.report);
-    note('signal', message);
-    if (markets[8].hidden) {
-      markets[8].hidden = false;
-      note('signal', 'Hidden berth charted · Hollow Exchange');
-    }
-    announce('signal', site.report, message, 8);
-    return 'discovery';
-  }
-
-  function flight(dt, input) {
-    const ship = state.ship;
-    let { x = 0, y = 0, brake = false } = input;
-    const manual = x !== 0 || y !== 0 || brake;
-    if (manual) state.course = null;
-    if (state.scan) { x = 0; y = 0; brake = true; }
-    const target = state.course;
-    if (target) {
-      const range = distance(ship, target);
-      if (Number.isInteger(target.id) && range <= FLIGHT.berth && Math.hypot(ship.vx, ship.vy) <= 26) return berth(target);
-      if (!Number.isInteger(target.id) && range <= 18 && Math.hypot(ship.vx, ship.vy) <= 20) {
-        state.course = null;
-        return interact();
-      }
-      const speed = clamp((range - 10) * 1.55, 0, FLIGHT.speed);
-      const scale = speed / Math.max(range, 1);
-      x = ((target.x - ship.x) * scale - ship.vx) / 18;
-      y = ((target.y - ship.y) * scale - ship.vy) / 18;
-    }
-    const magnitude = Math.hypot(x, y);
-    if (state.docked !== null) {
-      if (magnitude < .01) return;
-      state.docked = null;
-    }
-    const thrust = brake || state.fuel <= 0 ? 0 : Math.min(1, magnitude);
-    if (thrust > .01) {
-      ship.angle = Math.atan2(y, x);
-      ship.vx += Math.cos(ship.angle) * thrust * FLIGHT.acceleration * dt;
-      ship.vy += Math.sin(ship.angle) * thrust * FLIGHT.acceleration * dt;
-    }
-    state.fuel = Math.max(0, state.fuel - (thrust * FLIGHT.burn + .28) * dt);
-    ship.thrust = thrust;
-    const drag = Math.exp(-dt * (brake ? FLIGHT.brake : FLIGHT.drag));
-    const limit = Math.min(drag, FLIGHT.speed / Math.max(1, Math.hypot(ship.vx, ship.vy)));
-    ship.vx *= limit;
-    ship.vy *= limit;
-    ship.x = clamp(ship.x + ship.vx * dt, 26, MAP.width - 26);
-    ship.y = clamp(ship.y + ship.vy * dt, 26, MAP.height - 26);
-    if (thrust > .11 && state.elapsed >= state.exhaust) {
-      state.exhaust = state.elapsed + .026;
-      state.particles.push({
-        x: ship.x - Math.cos(ship.angle) * 23, y: ship.y - Math.sin(ship.angle) * 23,
-        vx: -58 * Math.cos(ship.angle) + (effects() - .5) * 32,
-        vy: -58 * Math.sin(ship.angle) + (effects() - .5) * 32, life: .68, radius: 1 + effects() * 2.2,
-      });
-    }
-  }
-
-  function step(dt, input = {}) {
-    if (state.outcome) return;
-    state.elapsed = Math.min(CHARTER.seconds, state.elapsed + dt);
-    if (state.elapsed >= CHARTER.seconds - 1e-8) {
-      state.elapsed = CHARTER.seconds;
-      return settle('expired');
-    }
-    if (state.elapsed >= (state.tick + 1) * 4) {
-      const old = markets.map(market => GOODS.map((_, index) => quote(market, index).sell));
-      state.tick++;
-      for (const market of markets) {
-        market.pressure = market.pressure.map(value => value * .88);
-        market.moves = GOODS.map((_, index) => quote(market, index).sell - old[market.id][index]);
+        this.cruise = false;
+        this.notice = 'Course complete  ·  E to dock or scan';
       }
     }
-    state.particles = state.particles.filter(particle => particle.life > dt);
-    for (const particle of state.particles) {
-      particle.life -= dt;
-      particle.x += particle.vx * dt;
-      particle.y += particle.vy * dt;
+    if (turn || thrust) this.cruise = false;
+    ship.angle += turn * dt * 3;
+    if (thrust && !brake && this.fuel > 0) {
+      ship.vx += Math.cos(ship.angle) * 154 * dt;
+      ship.vy += Math.sin(ship.angle) * 154 * dt;
+      this.fuel -= 11.4 * dt;
+      ship.firing = true;
     }
-    let event = flight(dt, input);
-    if (state.scan) {
-      state.scan.progress += dt;
-      if (state.scan.progress >= FLIGHT.scanTime) event = finishSurvey();
+    const drag = Math.exp(-(brake ? 8 : ship.firing ? 0.55 : 1.9) * dt);
+    const speedLimit = Math.min(1, 145 / Math.max(1, Math.hypot(ship.vx, ship.vy)));
+    ship.vx *= drag * speedLimit;
+    ship.vy *= drag * speedLimit;
+    ship.x = clamp(ship.x + ship.vx * dt, MAP.x + 14, MAP.x + MAP.w - 14);
+    ship.y = clamp(ship.y + ship.vy * dt, MAP.y + 55, MAP.y + MAP.h - 15);
+    this.trailTime += dt;
+    if (this.trailTime >= 0.068 && Math.hypot(ship.vx, ship.vy) > 10) {
+      this.trail.push({ x: ship.x, y: ship.y, time: this.time });
+      this.trailTime = 0;
     }
-    if (state.fuel <= 0 && state.docked === null) return settle('adrift');
-    return event;
+    this.trail = this.trail.filter(point => this.time - point.time < 1.75);
   }
 
-  return { state, used, quote, select, navigate, interact, step, trade };
+  applyHazards(dt) {
+    const zone = HAZARDS.find(hazard => distance(this.ship, hazard) < hazard.r);
+    if (zone) {
+      if (zone !== this.hazard) this.events.push('alarm');
+      this.fuel -= zone.drain * dt;
+      this.hull = Math.max(0, this.hull - zone.damage * dt);
+      if (zone.type === 'GRAVITY') {
+        this.ship.vx += (zone.x - this.ship.x) * dt * 0.65;
+        this.ship.vy += (zone.y - this.ship.y) * dt * 0.65;
+      }
+    }
+    this.hazard = zone;
+    this.fuel = Math.max(0, this.fuel);
+  }
+
+  fail(message) {
+    this.phase = 'lost';
+    this.notice = message;
+    this.events.push('alarm');
+  }
 }
