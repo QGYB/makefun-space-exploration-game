@@ -1,11 +1,12 @@
-import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+
+import { cpSync, lstatSync, mkdirSync, openSync, closeSync, readSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
+import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
 
-const root = fileURLToPath(new URL('.', import.meta.url));
-const output = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const caps = {
+const project = fileURLToPath(new URL('.', import.meta.url));
+const destination = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const limits = {
   text_max_bytes: 160 * 1024,
   screenshots: { max: 4, max_bytes: 256 * 1024 },
   game_max_files: 993,
@@ -13,75 +14,73 @@ const caps = {
   game_path_max_bytes: 1000,
 } satisfies DossierCaps;
 
-function refusalReport(dir: string, original: Error): string {
-  const notes = new Set<string>();
+function refusalReport(root: string, error: Error): string {
+  const details: string[] = [];
+  function listing(path: string) {
+    try {
+      return readdirSync(join(root, path), { withFileTypes: true });
+    } catch {
+      details.push(path + ' cannot be read');
+      return [];
+    }
+  }
+
   let entries = 0;
   let bytes = 0;
-  const check = (label: string, actual: number, limit: number, unit = 'bytes') => {
-    if (actual > limit) notes.add(`${label}: ${actual} ${unit} exceeds ${limit}`);
-  };
-  function list(path: string): string[] {
-    try {
-      if (lstatSync(join(dir, path)).isDirectory()) return readdirSync(join(dir, path)).sort();
-    } catch {
-      // Include unreadable directories in the report and keep checking other paths.
-    }
-    notes.add(`${path}/ must be a readable directory`);
-    return [];
-  }
-  function inspectGame(relative: string) {
-    for (const name of list(join('game', relative))) {
-      const child = relative ? `${relative}/${name}` : name;
-      const path = `game/${child}`;
+  function inspect(path: string) {
+    for (const entry of listing(path)) {
+      const relative = path + '/' + entry.name;
       entries++;
-      check(path + ' path', Buffer.byteLength(child), caps.game_path_max_bytes);
-      const stat = lstatSync(join(dir, path));
-      if (stat.isDirectory()) inspectGame(child);
-      else if (stat.isFile()) bytes += stat.size;
-      else notes.add(`${path} must be a plain file or directory`);
+      if (Buffer.byteLength(relative.slice(5)) > limits.game_path_max_bytes) details.push(relative + ' exceeds the path cap');
+      if (entry.isDirectory()) inspect(relative);
+      else if (entry.isFile()) bytes += lstatSync(join(root, relative)).size;
+      else details.push(relative + ' is a link or special file');
     }
   }
+  inspect('game');
+  if (entries > limits.game_max_files) details.push('game/ contains ' + entries + ' entries, cap ' + limits.game_max_files);
+  if (bytes > limits.game_max_bytes) details.push('game/ contains ' + bytes + ' bytes, cap ' + limits.game_max_bytes);
   try {
-    inspectGame('');
-    check('game/', entries, caps.game_max_files, 'entries');
-    check('game/', bytes, caps.game_max_bytes);
-    const index = list('game').includes('index.html') && lstatSync(join(dir, 'game', 'index.html'));
-    if (!index || !index.isFile()) notes.add('game/index.html must be a plain file');
-    else check('game/index.html', index.size, INDEX_HTML_MAX_BYTES);
-
-    const images = list('screenshots').filter((name) => !name.startsWith('.'));
-    if (images.length < 3) notes.add('screenshots/ must hold at least 3 images');
-    check('screenshots/', images.length, caps.screenshots.max, 'entries');
-    for (const name of images) {
-      const path = `screenshots/${name}`;
-      const stat = lstatSync(join(dir, path));
-      if (!stat.isFile()) {
-        notes.add(`${path} must be a plain file`);
-        continue;
-      }
-      if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(name)) notes.add(`${path} has an invalid name`);
-      check(path, stat.size, caps.screenshots.max_bytes);
-      if (stat.size <= caps.screenshots.max_bytes) {
-        const header = readFileSync(join(dir, path)).subarray(0, 8).toString('hex');
-        if (header !== '89504e470d0a1a0a' && !header.startsWith('ffd8ff')) notes.add(`${path} must be PNG or JPEG`);
-      }
-    }
-  } catch (error) {
-    notes.add(`Could not finish checking the copied files: ${String(error)}`);
+    const index = lstatSync(join(root, 'game/index.html'));
+    if (!index.isFile() || index.size > 1024 * 1024) details.push('game/index.html must be a plain file at most 1 MiB');
+  } catch {
+    details.push('game/index.html is missing');
   }
-  return ['main.ts: dossier refused', ...notes, original.message].join('\n');
+  const shots = listing('screenshots').filter(entry => !entry.name.startsWith('.'));
+  if (shots.length < 3 || shots.length > limits.screenshots.max) details.push('screenshots/ needs three or four images');
+  for (const shot of shots) {
+    const label = 'screenshots/' + shot.name;
+    if (!shot.isFile() || !/^[a-z0-9_][a-z0-9_.-]{0,127}$/i.test(shot.name)) {
+      details.push(label + ' must be a plain file with a valid screenshot name');
+      continue;
+    }
+    const path = join(root, label);
+    const size = lstatSync(path).size;
+    if (size > limits.screenshots.max_bytes) details.push(label + ' is ' + size + ' bytes, cap ' + limits.screenshots.max_bytes);
+    const header = Buffer.alloc(8);
+    const image = openSync(path, 'r');
+    try {
+      readSync(image, header);
+    } finally {
+      closeSync(image);
+    }
+    if (header.readUIntBE(0, 3) !== 0xffd8ff && header.toString('hex') !== '89504e470d0a1a0a') {
+      details.push(label + ' must be a PNG or JPEG');
+    }
+  }
+  return ['Dossier refused — ' + error.message, ...details.map(detail => '  ' + detail)].join('\n');
 }
 
-mkdirSync(output, { recursive: true });
-for (const directory of ['game', 'screenshots']) {
-  cpSync(join(root, directory), join(output, directory), { recursive: true });
-}
 try {
-  const dossier = buildDossier(output, caps);
-  if (dossier.byteLength > 1536 * 1024) throw new Error(`Dossier exceeds 1.5 MiB (${dossier.byteLength} bytes)`);
-  writeFileSync(join(output, 'dossier.json'), dossier);
+  mkdirSync(destination, { recursive: true });
+  for (const folder of ['game', 'screenshots']) {
+    cpSync(join(project, folder), join(destination, folder), { recursive: true, verbatimSymlinks: true });
+  }
+  const dossier = buildDossier(destination, limits);
+  if (Buffer.byteLength(dossier) > 1.5 * 1024 * 1024) throw new Error('Dossier exceeds 1.5 MiB');
+  writeFileSync(join(destination, 'dossier.json'), dossier);
 } catch (error) {
   if (!(error instanceof DossierError)) throw error;
-  console.error(refusalReport(output, error));
+  console.error(refusalReport(destination, error));
   process.exitCode = 1;
 }
