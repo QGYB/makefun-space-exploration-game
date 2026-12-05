@@ -1,9 +1,8 @@
+
 export function seededRandom(seed) {
-  let state = (seed >>> 0) || 0xacd263ed;
+  let state = seed >>> 0;
   return () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 4294967296;
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
   };
 }

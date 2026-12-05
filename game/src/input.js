@@ -1,31 +1,25 @@
-const KEYS = {
-  left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-  up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'],
-};
 
-export function bindInput(canvas, onAction) {
-  const pressed = new Set();
-  const recognized = new Set([...Object.values(KEYS).flat(), 'Space', 'KeyE', 'Escape', 'KeyP', 'Enter']);
-  window.addEventListener('keydown', (event) => {
-    if (!recognized.has(event.code) || event.altKey || event.metaKey || event.ctrlKey) return;
-    if (event.target instanceof HTMLButtonElement && ['Enter', 'Space'].includes(event.code)) return;
+const axes = [
+  ['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight'],
+  ['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown'],
+];
+
+export function bindPilot(canvas, onKey, onMap) {
+  const held = new Set();
+  const controls = new Set([...axes.flat(), 'Space', 'Enter', 'KeyP', 'Escape', 'KeyE', 'KeyB', 'KeyV', 'KeyR',
+    'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5']);
+  addEventListener('keydown', event => {
+    if (!controls.has(event.code) || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.target instanceof HTMLButtonElement && (event.code === 'Enter' || event.code === 'Space')) return;
     event.preventDefault();
-    pressed.add(event.code);
-    if (!event.repeat) onAction(event.code);
+    held.add(event.code);
+    if (!event.repeat) onKey(event.code, event.shiftKey);
   });
-  window.addEventListener('keyup', (event) => pressed.delete(event.code));
-  window.addEventListener('blur', () => pressed.clear());
-  canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
-    const box = canvas.getBoundingClientRect();
-    onAction('plot', {
-      x: (event.clientX - box.left) * canvas.width / box.width,
-      y: (event.clientY - box.top) * canvas.height / box.height,
-    });
-  });
-  const held = (direction) => Number(KEYS[direction].some((key) => pressed.has(key)));
-  return () => ({
-    x: held('right') - held('left'), y: held('down') - held('up'),
-    brake: pressed.has('Space'), scan: pressed.has('KeyE'),
-  });
+  addEventListener('keyup', event => held.delete(event.code));
+  addEventListener('blur', () => held.clear());
+  canvas.addEventListener('pointerdown', event => onMap(event.clientX, event.clientY));
+  return () => {
+    const [left, right, up, down] = axes.map(keys => Number(keys.some(key => held.has(key))));
+    return { x: right - left, y: down - up, brake: held.has('Space') };
+  };
 }

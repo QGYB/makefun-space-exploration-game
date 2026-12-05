@@ -1,166 +1,229 @@
-import { DRIVE, MAP, MISSION, PRICE, SURVEY } from './config.js';
+
+import { ATLAS, CHARTER, FLIGHT, GOODS, MAP, SURVEYS } from './config.js';
 import { seededRandom } from './random.js';
 
-// Survey cells leave a clear flight corridor between neighboring bodies.
-const CATALOG = [
-  { name: 'Tern Relay', x: 182, y: 388, r: 15, color: '#9cebd7', kind: 'relay', ore: 2, data: 8, fuel: 30 },
-  { name: 'Iona Veil', x: 375, y: 398, r: 45, color: '#80c7ff', kind: 'ice world', ore: 11, data: 9 },
-  { name: 'Ochre Wake', x: 210, y: 557, r: 30, color: '#f4a775', kind: 'silicate moon', ore: 17, data: 5 },
-  { name: 'Hush Spindle', x: 520, y: 539, r: 18, color: '#e4bb8a', kind: 'derelict', ore: 5, data: 16, fuel: 37 },
-  { name: 'Serein Crown', x: 678, y: 152, r: 58, color: '#e9ad79', kind: 'ringed giant', ore: 23, data: 16 },
-  { name: 'Morrow Glass', x: 480, y: 225, r: 35, color: '#6fc4b3', kind: 'ocean world', ore: 12, data: 17 },
-  { name: 'Vesper Fold', x: 702, y: 369, r: 32, color: '#d1a0ff', kind: 'anomaly', ore: 2, data: 30, boost: true },
-  { name: 'Kite Cinder', x: 815, y: 515, r: 33, color: '#ff846b', kind: 'volcanic moon', ore: 29, data: 9, hazard: 2.5 },
-  { name: 'Nacre Reach', x: 825, y: 276, r: 27, color: '#f0bfd7', kind: 'crystal moon', ore: 21, data: 24, hazard: 1.5 },
-];
-
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-export const clock = (seconds) => {
-  const whole = Math.max(0, Math.floor(seconds));
-  return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`;
-};
-
-export function generateSites(seed) {
-  const random = seededRandom(seed);
-  return CATALOG.map((cell, id) => ({
-    ...cell, id, x: cell.x + (random() - 0.5) * 36, y: cell.y + (random() - 0.5) * 32,
-    ore: cell.ore + Math.floor(random() * 4), data: cell.data + Math.floor(random() * 3),
-    texture: Math.floor(random() * 10000), scanned: false, collected: false,
-  }));
+export function clock(seconds) {
+  const whole = Math.max(0, Math.ceil(seconds - 1e-8));
+  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
 }
 
 export function createWorld(seed) {
+  const random = seededRandom(seed);
+  const markets = ATLAS.map(([name, kind, x, y, color, lean], id) => ({
+    id, name, kind, color, x: x + (random() - .5) * 18, y: y + (random() - .5) * 16,
+    hidden: id === 8, quotes: lean.map(rate => rate * (.97 + random() * .06)),
+    pressure: GOODS.map(() => 0), shocks: GOODS.map(() => 1), moves: GOODS.map(() => 0),
+  }));
   const state = {
-    seed, sites: generateSites(seed), time: 0, visualTime: 0, fuel: MISSION.fuel, ore: 0,
-    data: 0, credits: 0, boost: false, hazard: null, result: '', target: null, waypoint: null,
-    scan: 0, dock: 0, pulse: null, banner: null, log: [], particles: [],
-    ship: { x: 301, y: 495, vx: 0, vy: 0, angle: -0.82, power: 0 },
+    seed, markets, sites: SURVEYS.map(site => ({ ...site, found: false })),
+    ship: { x: markets[0].x - 25, y: markets[0].y + 19, vx: 0, vy: 0, angle: -.65, thrust: 0 },
+    selected: 0, docked: 0, course: null, elapsed: 0, credits: CHARTER.credits, profit: 0,
+    fuel: 84, hold: [0, 0, 0, 0, 0], basis: [0, 0, 0, 0, 0],
+    log: [], banner: null, scan: null, lastScan: null, outcome: null, trades: 0, discoveries: 0,
+    tick: 0, particles: [], exhaust: 0,
   };
-  const exhaustRandom = seededRandom(seed ^ 0xa258e345);
-  let workingSite = null;
-  let exhaust = 0;
+  const effects = seededRandom(seed ^ 0x71ba8c);
+  const used = () => state.hold.reduce((total, units) => total + units, 0);
+  const note = (type, text) => state.log.push({ time: clock(Math.floor(state.elapsed)), type, text });
+  const announce = (type, title, text, seconds = 5) => {
+    state.banner = { type, title, text, start: state.elapsed, until: state.elapsed + seconds };
+  };
+  note('charter', 'Charter signed at Veyra Prime');
+  note('signal', 'Kessil Ruins broadcasting emergency telemetry');
 
-  function record(title, detail, kind, banner = true) {
-    const event = { title, detail, kind, time: clock(state.time), at: state.visualTime };
-    state.log.push(event);
-    if (banner) state.banner = event;
-    return kind;
+  function quote(market, index) {
+    const drift = Math.sin(state.tick * .23 + market.id * 2.1 + index * 1.4) * .043;
+    const mid = GOODS[index].base * (market.quotes[index] + drift + market.pressure[index]) * market.shocks[index];
+    return { buy: Math.ceil(mid * 1.035), sell: Math.max(1, Math.floor(mid * .965)) };
   }
 
-  record('Kestrel online', 'Survey charter received.', 'flight', false);
-
-  function plot(point) {
-    const site = state.sites.find((body) => distance(body, point) <= body.r + 25);
-    state.target = site?.id ?? null;
-    state.waypoint = site ? null : point;
-    return site;
+  function settle(outcome) {
+    state.outcome = outcome;
+    state.course = null;
+    note(outcome === 'won' ? 'sell' : 'charter', outcome === 'won' ? 'Charter settled · profit target cleared' : outcome === 'adrift' ? 'Marrow adrift · propellant exhausted' : 'Charter expired · profit target missed');
+    return outcome === 'won' ? 'win' : 'loss';
   }
 
-  function reveal(site) {
-    site.scanned = true;
-    state.data += 2;
-    state.credits += 2 * PRICE.data;
-    state.pulse = { x: site.x, y: site.y, at: state.visualTime, color: site.color, r: site.r };
-    return record(
-      site.boost ? `Anomaly · ${site.name}` : `Found ${site.name}`,
-      site.boost ? 'Slipstream lattice. Dock to tune your drive.' :
-        `${site.ore} ore · ${site.data} data${site.fuel ? ` · +${site.fuel} fuel cache` : site.hazard ? ' · ion hazard' : ''}`,
-      site.boost ? 'anomaly' : 'scan',
-    );
+  function trade(side, index, amount = 1) {
+    const market = markets[state.docked];
+    if (!market || !GOODS[index] || state.outcome || !Number.isSafeInteger(amount) || amount < 1) return;
+    const { buy, sell } = quote(market, index);
+    const fuel = index === 4;
+    const name = GOODS[index].name;
+    if (side === 'buy') {
+      const count = Math.min(amount, fuel ? Math.ceil((CHARTER.fuel - state.fuel) / 3) : CHARTER.cargo - used(), Math.floor(state.credits / buy));
+      if (!count) return;
+      state.credits -= count * buy;
+      if (fuel) {
+        state.fuel = Math.min(CHARTER.fuel, state.fuel + count * 3);
+        state.profit -= count * buy;
+      } else {
+        state.hold[index] += count;
+        state.basis[index] += count * buy;
+      }
+      note('buy', 'Bought ' + count + ' ' + name + ' @ ' + buy + ' · ' + market.name);
+    } else if (side === 'sell' && !fuel) {
+      const count = Math.min(amount, state.hold[index]);
+      if (!count) return;
+      const cost = state.basis[index] * count / state.hold[index];
+      const margin = count * sell - cost;
+      state.credits += count * sell;
+      state.profit += margin;
+      state.basis[index] -= cost;
+      state.hold[index] -= count;
+      note('sell', 'Sold ' + count + ' ' + name + ' @ ' + sell + ' · ' + market.name);
+      announce('sell', 'Deal closed', name + ' settlement · ' + Math.round(margin) + ' cr net');
+      if (state.profit + 1e-8 >= CHARTER.target) {
+        state.trades++;
+        return settle('won');
+      }
+    } else return;
+    // Trades shift the next quote. The full lot pays the quote seen on the board.
+    market.pressure[index] = clamp(market.pressure[index] + Math.min(amount, 8) * (side === 'buy' ? .009 : -.009), -.17, .17);
+    state.trades++;
+    return side;
   }
 
-  function collect(site) {
-    site.collected = true;
-    state.ore += site.ore;
-    state.data += site.data;
-    state.credits += site.ore * PRICE.ore + site.data * PRICE.data;
-    const fuelGain = Math.min(MISSION.fuel - state.fuel, site.fuel ?? 0);
-    state.fuel += fuelGain;
-    if (site.boost) state.boost = true;
-    return record(`Docked · ${site.name}`,
-      `+${site.ore} ore · +${site.data} data${site.boost ? ' · burn reduced 35%' : fuelGain ? ` · +${Math.round(fuelGain)} fuel` : ''}`, 'dock');
+  function select(target) {
+    if (!target || target.hidden || state.outcome) return;
+    state.selected = target.id;
   }
 
-  function advanceVisuals(dt) {
-    state.visualTime += dt;
-    for (const spark of state.particles) {
-      spark.life -= dt;
-      spark.x += spark.vx * dt;
-      spark.y += spark.vy * dt;
+  function navigate(target) {
+    if (!target || target.hidden || state.outcome || state.scan || target.id === state.docked) return;
+    if (Number.isInteger(target.id)) select(target);
+    state.course = target;
+  }
+
+  function berth(market) {
+    state.docked = market.id;
+    state.selected = market.id;
+    state.course = null;
+    Object.assign(state.ship, { x: market.x - 24, y: market.y + 17, vx: 0, vy: 0, thrust: 0 });
+    note('charter', 'Moored at ' + market.name);
+    return 'dock';
+  }
+
+  function interact() {
+    if (state.outcome || state.scan) return;
+    const ship = state.ship;
+    const site = state.sites.find(entry => !entry.found && distance(ship, entry) <= FLIGHT.scanRange);
+    if (site && state.docked === null) {
+      if (Math.hypot(ship.vx, ship.vy) > 26) {
+        announce('signal', 'Brake to scan', 'Slow below 26 to lock the survey beam', 3);
+        return;
+      }
+      state.course = null;
+      state.scan = { site, progress: 0 };
+      return 'scan';
     }
-    state.particles = state.particles.filter((spark) => spark.life > 0);
+    if (state.docked !== null) return;
+    const port = markets.find(market => !market.hidden && distance(ship, market) <= FLIGHT.berth + 9);
+    if (port && Math.hypot(ship.vx, ship.vy) <= 26) return berth(port);
+    announce('signal', 'No lock', 'Brake beside a survey signal or fly closer to a berth', 3);
   }
 
-  function fly(dt, { x = 0, y = 0, brake = false }) {
-    const { ship } = state;
-    const length = Math.hypot(x, y);
-    const power = Math.min(1, length);
-    ship.power = state.fuel > 0 ? power : 0;
-    if (ship.power > 0) {
+  function finishSurvey() {
+    const { site } = state.scan;
+    const market = markets[site.market];
+    const previous = quote(market, site.good).sell;
+    market.shocks[site.good] = site.factor;
+    const current = quote(market, site.good).sell;
+    const message = market.name + ' · ' + GOODS[site.good].name + ' bid ' + previous + ' → ' + current + ' cr';
+    site.found = true;
+    state.discoveries++;
+    state.scan = null;
+    state.lastScan = { site, time: state.elapsed };
+    state.selected = market.id;
+    note('signal', site.name + ' · ' + site.report);
+    note('signal', message);
+    if (markets[8].hidden) {
+      markets[8].hidden = false;
+      note('signal', 'Hidden berth charted · Hollow Exchange');
+    }
+    announce('signal', site.report, message, 8);
+    return 'discovery';
+  }
+
+  function flight(dt, input) {
+    const ship = state.ship;
+    let { x = 0, y = 0, brake = false } = input;
+    const manual = x !== 0 || y !== 0 || brake;
+    if (manual) state.course = null;
+    if (state.scan) { x = 0; y = 0; brake = true; }
+    const target = state.course;
+    if (target) {
+      const range = distance(ship, target);
+      if (Number.isInteger(target.id) && range <= FLIGHT.berth && Math.hypot(ship.vx, ship.vy) <= 26) return berth(target);
+      if (!Number.isInteger(target.id) && range <= 18 && Math.hypot(ship.vx, ship.vy) <= 20) {
+        state.course = null;
+        return interact();
+      }
+      const speed = clamp((range - 10) * 1.55, 0, FLIGHT.speed);
+      const scale = speed / Math.max(range, 1);
+      x = ((target.x - ship.x) * scale - ship.vx) / 18;
+      y = ((target.y - ship.y) * scale - ship.vy) / 18;
+    }
+    const magnitude = Math.hypot(x, y);
+    if (state.docked !== null) {
+      if (magnitude < .01) return;
+      state.docked = null;
+    }
+    const thrust = brake || state.fuel <= 0 ? 0 : Math.min(1, magnitude);
+    if (thrust > .01) {
       ship.angle = Math.atan2(y, x);
-      ship.vx += x / length * ship.power * DRIVE.thrust * dt;
-      ship.vy += y / length * ship.power * DRIVE.thrust * dt;
-      state.fuel -= ship.power * DRIVE.burn * dt * (state.boost ? 0.65 : 1);
-      exhaust += dt * 110 * ship.power;
-      while (exhaust >= 1) {
-        exhaust--;
-        const spread = ship.angle + (exhaustRandom() - 0.5) * 0.45;
-        state.particles.push({
-          x: ship.x - 15 * Math.cos(ship.angle), y: ship.y - 15 * Math.sin(ship.angle),
-          vx: ship.vx * 0.12 - Math.cos(spread) * (40 + 45 * exhaustRandom()),
-          vy: ship.vy * 0.12 - Math.sin(spread) * (40 + 45 * exhaustRandom()),
-          life: 0.28 + exhaustRandom() * 0.78, size: 0.7 + exhaustRandom() * 2.6,
-        });
-      }
+      ship.vx += Math.cos(ship.angle) * thrust * FLIGHT.acceleration * dt;
+      ship.vy += Math.sin(ship.angle) * thrust * FLIGHT.acceleration * dt;
     }
-    const speed = Math.hypot(ship.vx, ship.vy);
-    const damping = Math.min(1, DRIVE.maxSpeed / (speed || 1)) * Math.exp(-(brake ? DRIVE.brake : DRIVE.drift) * dt);
-    ship.vx *= damping;
-    ship.vy *= damping;
-    ship.x += ship.vx * dt;
-    ship.y += ship.vy * dt;
-    for (const [axis, velocity, max] of [['x', 'vx', MAP.width], ['y', 'vy', MAP.height]]) {
-      if (ship[axis] < 16 || ship[axis] > max - 16) {
-        ship[axis] = Math.max(16, Math.min(max - 16, ship[axis]));
-        ship[velocity] *= -0.45;
-      }
+    state.fuel = Math.max(0, state.fuel - (thrust * FLIGHT.burn + .28) * dt);
+    ship.thrust = thrust;
+    const drag = Math.exp(-dt * (brake ? FLIGHT.brake : FLIGHT.drag));
+    const limit = Math.min(drag, FLIGHT.speed / Math.max(1, Math.hypot(ship.vx, ship.vy)));
+    ship.vx *= limit;
+    ship.vy *= limit;
+    ship.x = clamp(ship.x + ship.vx * dt, 26, MAP.width - 26);
+    ship.y = clamp(ship.y + ship.vy * dt, 26, MAP.height - 26);
+    if (thrust > .11 && state.elapsed >= state.exhaust) {
+      state.exhaust = state.elapsed + .026;
+      state.particles.push({
+        x: ship.x - Math.cos(ship.angle) * 23, y: ship.y - Math.sin(ship.angle) * 23,
+        vx: -58 * Math.cos(ship.angle) + (effects() - .5) * 32,
+        vy: -58 * Math.sin(ship.angle) + (effects() - .5) * 32, life: .68, radius: 1 + effects() * 2.2,
+      });
     }
   }
 
-  function step(dt, controls = {}) {
-    if (state.result) return;
-    advanceVisuals(dt);
-    state.time += dt;
-    fly(dt, controls);
-    const { ship, sites } = state;
-    state.hazard = sites.find((site) => site.hazard && distance(ship, site) < site.r + 51) ?? null;
-    state.fuel = Math.max(0, state.fuel - (state.hazard?.hazard ?? 0) * dt);
-
-    const near = sites.filter((site) => !site.collected && distance(ship, site) < site.r + SURVEY.range);
-    const site = near.find((body) => body.id === state.target) ??
-      near.sort((a, b) => distance(ship, a) - distance(ship, b))[0];
-    if (site !== workingSite) {
-      state.scan = 0;
-      state.dock = 0;
-      workingSite = site;
+  function step(dt, input = {}) {
+    if (state.outcome) return;
+    state.elapsed = Math.min(CHARTER.seconds, state.elapsed + dt);
+    if (state.elapsed >= CHARTER.seconds - 1e-8) {
+      state.elapsed = CHARTER.seconds;
+      return settle('expired');
     }
-    let event;
-    if (site && !site.scanned) {
-      state.scan += dt * (controls.scan ? 2.5 : 1);
-      if (state.scan >= SURVEY.scanTime) event = reveal(site);
-    } else if (site && distance(ship, site) < site.r + SURVEY.dock && Math.hypot(ship.vx, ship.vy) < SURVEY.dockSpeed) {
-      state.dock += dt;
-      if (state.dock >= SURVEY.dockTime) event = collect(site);
-    } else {
-      state.dock = 0;
+    if (state.elapsed >= (state.tick + 1) * 4) {
+      const old = markets.map(market => GOODS.map((_, index) => quote(market, index).sell));
+      state.tick++;
+      for (const market of markets) {
+        market.pressure = market.pressure.map(value => value * .88);
+        market.moves = GOODS.map((_, index) => quote(market, index).sell - old[market.id][index]);
+      }
     }
-
-    if (sites.every((body) => body.scanned)) state.result = 'atlas';
-    else if (state.credits >= MISSION.credits && state.data >= MISSION.data) state.result = 'charter';
-    else if (state.time >= MISSION.seconds) state.result = 'timeout';
-    else if (state.fuel <= 0 && !sites.some((body) => body.fuel && !body.collected && distance(ship, body) < body.r + SURVEY.dock)) state.result = 'adrift';
-    return state.result || event;
+    state.particles = state.particles.filter(particle => particle.life > dt);
+    for (const particle of state.particles) {
+      particle.life -= dt;
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+    }
+    let event = flight(dt, input);
+    if (state.scan) {
+      state.scan.progress += dt;
+      if (state.scan.progress >= FLIGHT.scanTime) event = finishSurvey();
+    }
+    if (state.fuel <= 0 && state.docked === null) return settle('adrift');
+    return event;
   }
 
-  return { state, step, plot, advanceVisuals };
+  return { state, used, quote, select, navigate, interact, step, trade };
 }
